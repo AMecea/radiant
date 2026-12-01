@@ -160,6 +160,7 @@ kbd {
   position: absolute; transform: translate(-50%, -50%); pointer-events: none; z-index: 2;
   color: #fff; text-align: center; line-height: 1.2; font-weight: 800; width: max-content;
   paint-order: stroke fill; border-radius: .2em; overflow-wrap: normal;
+  text-wrap: balance; /* libass breaks a long caption into even lines */
 }
 .cap-overlay[hidden], .cap-frame[hidden] { display: none; }
 .cap-frame {
