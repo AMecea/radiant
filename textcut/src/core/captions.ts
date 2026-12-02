@@ -104,7 +104,7 @@ export interface CaptionStyle {
   /** words / characters per caption (before the user's override) */
   words: number;
   chars: number;
-  /** lines a caption may take; longer ones get fewer words */
+  /** lines a caption may take at the style's own word count; longer ones get fewer words */
   lines: number;
   /** drop , . ; : at word ends (keeps ? and !) */
   stripPunct: boolean;
@@ -218,8 +218,25 @@ export interface Chunk {
 const SENTENCE_END = /[.?!…]["'»”)]*$/;
 const CLAUSE_END = /[,;:]["'»”)]*$/;
 
-/** Group words into captions of at most `maxWords` words / `maxChars` characters. */
-export function chunkWords(words: readonly CueWord[], maxWords: number, maxChars: number): Chunk[] {
+/** Lines a caption may take when the user sets how many words it has. */
+export const MAX_LINES = 4;
+
+/** Lines the words take, wrapped at `perLine` characters (a longer word has a line to itself). */
+export function linesOf(words: readonly string[], perLine: number): number {
+  let lines = 1, chars = 0;
+  for (const w of words) {
+    if (chars && chars + 1 + w.length > perLine) { lines++; chars = w.length; }
+    else chars += (chars ? 1 : 0) + w.length;
+  }
+  return lines;
+}
+
+/**
+ * Group words into captions of at most `maxWords` words / `maxChars` characters —
+ * and, with `wrap`, of at most `wrap.lines` lines of `wrap.perLine` characters.
+ */
+export function chunkWords(words: readonly CueWord[], maxWords: number, maxChars: number,
+                           wrap?: { perLine: number; lines: number }): Chunk[] {
   const groups: CueWord[][] = [];
   let cur: CueWord[] = [];
   let chars = 0;
@@ -228,6 +245,7 @@ export function chunkWords(words: readonly CueWord[], maxWords: number, maxChars
     const brk = prev && (
       cur.length >= maxWords ||
       chars + 1 + w.w.length > maxChars ||
+      (wrap && linesOf([...cur, w].map((v) => v.w), wrap.perLine) > wrap.lines) ||
       w.s - prev.e > 0.45 ||
       SENTENCE_END.test(prev.w) ||
       // at a comma once the caption is about half full
@@ -313,19 +331,20 @@ export function captionLayout(words: readonly CaptionWord[], ranges: readonly Ti
   const font = fontDef(fontName);
   const em = unit * (Number(opt.size) > 0 ? clamp(Number(opt.size), 1, 50) / 100 : st.size);
   const upper = opt.case === "upper" || (opt.case !== "asis" && st.upper);
-  const maxWords = Number(opt.words) > 0 ? Number(opt.words) : st.words;
+  const asked = Number(opt.words) > 0;
+  const maxWords = asked ? Number(opt.words) : st.words;
   const margin = Math.round(W * 0.07);
-  // More words than the style's default → allow proportionally longer captions,
-  // but no more than fits on the style's lines at this size.
   const perLine = (W - 2 * margin) / (em * (upper ? font.upper : font.lower));
-  const maxChars = Math.max(4, Math.min(Math.max(st.chars, Math.round((st.chars / st.words) * maxWords)),
-    Math.floor(perLine * st.lines)));
+  // The style's own count gives way to what fits on the style's lines at this size.
+  // A count the user set is kept: the caption wraps onto more lines instead.
+  const maxChars = asked ? Infinity : Math.max(4, Math.min(st.chars, Math.floor(perLine * st.lines)));
+  const wrap = asked ? { perLine, lines: Math.max(st.lines, MAX_LINES) } : undefined;
   const accent = /^#[0-9a-f]{6}$/i.test(opt.accent) ? opt.accent : CAPTION_DEFAULTS.accent;
   const shown = wordsOnCut(words, ranges).map((w) => ({ ...w, w: display(w.w, st, upper, opt.lang) }))
     .filter((w) => w.w.trim() !== "");
   return {
     style: st, fontName, em, upper, accent, y: clamp(Number(opt.y), 0.05, 0.95),
-    chunks: chunkWords(shown, maxWords, maxChars),
+    chunks: chunkWords(shown, maxWords, maxChars, wrap),
   };
 }
 

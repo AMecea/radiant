@@ -94,7 +94,9 @@ companion to radiant's `transcribe` step (`word_timestamps: true` → `<stem>.wo
   *Bold pop* (2–3 upper-case words, the spoken word in the accent colour, a scale-in pop),
   *One word at a time*, *Karaoke fill* (words fill with colour as they're spoken), and
   *Clean subtitles on a box*. You can also set the font, size, accent colour, position,
-  words per caption and case. The defaults are Inter Black, size 10 and Radiant yellow
+  words per caption and case. A number of words you set is kept: the caption wraps
+  onto more lines (up to four). *Style default* keeps the style's own lines and uses
+  fewer words when they don't fit at that size. The defaults are Inter Black, size 10 and Radiant yellow
   (`#FFB013`). Size is the letter size as a % of the frame's shorter side,
   so 10 means letters 10% of a 9:16 reel's width, whatever the font. The fonts are
   open-licensed (Inter, Poppins, Anton) and come from pinned jsDelivr URLs. **▶ Preview** renders 5 seconds of the export, captions and all,

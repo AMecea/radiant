@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { assColor, assInlineColor, assTime, captionLayout, captionScript, chunkWords, wordsOnCut, type CueWord } from "../src/core/captions";
+import { assColor, assInlineColor, assTime, captionLayout, captionScript, chunkWords, linesOf, wordsOnCut, type CueWord } from "../src/core/captions";
 import { buildJob, jobToShell } from "../src/core/ffjob";
 import { normalizeOps } from "../src/core/ops";
 import { radiantPlan } from "../src/core/radiant";
@@ -50,6 +50,19 @@ describe("chunkWords", () => {
   it("respects the character limit", () => {
     const c = chunkWords(cue([[0, 0.1, "aaaa"], [0.1, 0.2, "bbbb"], [0.2, 0.3, "cc"]]), 9, 9);
     expect(c.map((x) => x.words.length)).toEqual([2, 1]);
+  });
+
+  it("counts the lines a caption wraps onto", () => {
+    expect(linesOf(["aaaa", "bbbb", "cc"], 9)).toBe(2);
+    expect(linesOf(["aaaa", "bbbb", "cc"], 12)).toBe(1);
+    expect(linesOf(["a", "muchlongerthanaline", "b"], 5)).toBe(3);
+    expect(linesOf([], 5)).toBe(1);
+  });
+
+  it("with a wrap, ends a caption where another line would be needed", () => {
+    const list = cue(["aaaa", "bbbb", "cccc", "dddd", "eeee"].map((w, i) => [i * 0.2, i * 0.2 + 0.1, w]));
+    expect(chunkWords(list, 9, Infinity, { perLine: 9, lines: 2 }).map((x) => x.words.length)).toEqual([4, 1]);
+    expect(chunkWords(list, 9, Infinity, { perLine: 9, lines: 3 }).map((x) => x.words.length)).toEqual([5]);
   });
 });
 
@@ -223,5 +236,16 @@ describe("the layout a live preview shares with the script", () => {
     expect(L.em).toBeCloseTo(64.8);              // 6% of the shorter side
     expect(L).toMatchObject({ y: 0.7, upper: true, fontName: "Inter Black", accent: "#FFB013" });
     expect(captionScript(words, ranges, frame, { style: "pop", size: 6, y: 0.7, words: 2 }).count).toBe(L.chunks.length);
+  });
+
+  it("keeps the number of words you set, on more lines; the style's own count fits its lines", () => {
+    const six = ["bine", "ați", "venit", "la", "această", "demonstrație"].map((w, i) => ({ s: i * 0.4, e: i * 0.4 + 0.3, w }));
+    const of = (o: object) => captionLayout(six, [{ s: 0, e: 3 }], frame, { style: "pop", size: 10, ...o })
+      .chunks.map((c) => c.words.length);
+    expect(of({ words: 0 })).toEqual([2, 2, 1, 1]); // one line of about 12 letters at this size
+    expect(of({ words: 6 })).toEqual([6]);
+    expect(of({ words: 4 })).toEqual([4, 2]);
+    // …but no more than four lines: at letters this big, each of the first four words takes one
+    expect(of({ words: 6, size: 20 })).toEqual([4, 2]);
   });
 });
