@@ -218,8 +218,10 @@ Answer with one JSON object and nothing else, in this shape:
 # -- asking ---------------------------------------------------------------------
 
 
-def ask_claude(prompt: str, *, model: str, effort: str) -> str:
-    """One request to the Claude API; returns the answer's JSON text."""
+def ask_claude(prompt: str, *, model: str, effort: str, schema: dict = ANSWER_SCHEMA,
+               attachments: list[dict] | tuple = ()) -> str:
+    """One request to the Claude API; returns the answer's JSON text. `attachments`
+    are content blocks (a PDF, an image) sent ahead of the prompt."""
     import anthropic
 
     try:
@@ -233,8 +235,9 @@ def ask_claude(prompt: str, *, model: str, effort: str) -> str:
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",
             output_config={"effort": effort,
-                           "format": {"type": "json_schema", "schema": ANSWER_SCHEMA}},
-            messages=[{"role": "user", "content": prompt}],
+                           "format": {"type": "json_schema", "schema": schema}},
+            messages=[{"role": "user", "content": (
+                [*attachments, {"type": "text", "text": prompt}] if attachments else prompt)}],
         ) as stream:
             message = stream.get_final_message()
     except anthropic.AuthenticationError:
@@ -273,8 +276,9 @@ def ask_command(command: str, prompt: str) -> str:
 # -- answer → clips -------------------------------------------------------------
 
 
-def parse_answer(text: str) -> list[dict]:
-    """The clips in a model's answer. Tolerates prose or a code fence around the JSON."""
+def parse_answer(text: str, key: str = "clips") -> list[dict]:
+    """The clips in a model's answer (listed under `key`, or under "clips").
+    Tolerates prose or a code fence around the JSON."""
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end <= start:
         sys.exit(f"Error: the model didn't answer with JSON: {text.strip()[:200]!r}")
@@ -282,13 +286,14 @@ def parse_answer(text: str) -> list[dict]:
         data = json.loads(text[start:end + 1])
     except json.JSONDecodeError as e:
         sys.exit(f"Error: the model's answer isn't valid JSON ({e}).")
-    clips = data.get("clips") if isinstance(data, dict) else None
+    clips = (data.get(key) or data.get("clips")) if isinstance(data, dict) else None
     return [c for c in clips if isinstance(c, dict)] if isinstance(clips, list) else []
 
 
-def place_clips(proposed: list[dict], lines: list[dict]) -> list[dict]:
+def place_clips(proposed: list[dict], lines: list[dict], noun: str = "Clip") -> list[dict]:
     """Turn line-numbered proposals into the clips of a ``.clips.json``, best first.
-    Parts that point outside the transcript are dropped, and a clip with none left goes."""
+    Parts that point outside the transcript are dropped, and a clip with none left goes.
+    `noun` names one that came without a title."""
     clips = []
     for c in proposed:
         ranges = []
@@ -307,7 +312,7 @@ def place_clips(proposed: list[dict], lines: list[dict]) -> list[dict]:
             score = 0
         tags = c.get("tags") if isinstance(c.get("tags"), list) else []
         clips.append({
-            "title": str(c.get("title") or "").strip() or f"Clip {len(clips) + 1}",
+            "title": str(c.get("title") or "").strip() or f"{noun} {len(clips) + 1}",
             "score": score,
             "tags": [str(t).strip() for t in tags if str(t).strip()],
             "why": str(c.get("why") or "").strip(),

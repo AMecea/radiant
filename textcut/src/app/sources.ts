@@ -58,9 +58,9 @@ export async function loadTranscriptUrl(url: string): Promise<LoadedTranscript> 
   return { transcript: parseTranscript(await res.text()), origin: { kind: "url", url }, name: baseName(direct) };
 }
 
-/** A `<stem>.clips.json` (recommended clips) rather than a transcript. */
+/** A `<stem>.clips.json` (recommended clips) or `<stem>.hooks.json` rather than a transcript. */
 export function isRecsFile(f: File): boolean {
-  return /\.clips\.json$/i.test(f.name);
+  return /\.(clips|hooks)\.json$/i.test(f.name);
 }
 
 /** Recommended clips from a URL. Throws when it can't be fetched or read. */

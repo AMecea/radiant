@@ -69,6 +69,39 @@ describe("recommended clips", () => {
     expect(siblingRecsUrl("https://h/v/c0345.words.json")).toBe("https://h/v/c0345.clips.json");
     expect(siblingRecsUrl("https://h/v/c0345.words.json?v=2")).toBe("https://h/v/c0345.clips.json?v=2");
     expect(siblingRecsUrl("https://h/v/transcript.json")).toBeNull();
+    expect(siblingRecsUrl("https://h/v/c0345.words.json", "hooks")).toBe("https://h/v/c0345.hooks.json");
+  });
+});
+
+describe("hooks", () => {
+  it("are recommendations of another kind, in a list of their own", () => {
+    const recs = parseRecs({
+      v: 1,
+      clips: [{ title: "A clip", score: 70, ranges: [[0, 6]] }, { title: "Marked", kind: "hook", ranges: [[6, 7]] }],
+      hooks: [{ score: 90, why: "a question", ranges: [[3, 4]] }],
+    });
+    expect(recs.map((r) => [r.title, r.kind])).toEqual([["Hook 3", "hook"], ["A clip", undefined], ["Marked", "hook"]]);
+    // a clip has no `kind` at all
+    expect(recs[1]).toEqual({ title: "A clip", score: 70, why: "", tags: [], ranges: [{ s: 0, e: 6 }] });
+    expect(placeRecs(recs, words)[0]).toMatchObject({ kind: "hook", parts: [{ a: 2, b: 2 }] });
+  });
+
+  it("can be a file with nothing but hooks", () => {
+    const recs = parseRecs({ v: 1, hooks: [{ title: "Only", ranges: [[3, 4]] }] });
+    expect(recs).toEqual([{ kind: "hook", title: "Only", score: null, why: "", tags: [], ranges: [{ s: 3, e: 4 }] }]);
+    expect(() => parseRecs({ v: 1 })).toThrow(/Not a recommendations file/);
+  });
+
+  it("are written back apart from the clips, and survive a link", async () => {
+    const recs = parseRecs({ clips: [{ title: "C", ranges: [[0, 6]] }], hooks: [{ title: "H", score: 88, ranges: [[3, 4]] }] });
+    expect(recsFile(recs)).toEqual({
+      v: 1,
+      clips: [{ title: "C", ranges: [[0, 6]] }],
+      hooks: [{ title: "H", score: 88, ranges: [[3, 4]] }],
+    });
+    // no hooks: the file is as it always was
+    expect(recsFile(recs.filter((r) => r.kind !== "hook"))).toEqual({ v: 1, clips: [{ title: "C", ranges: [[0, 6]] }] });
+    expect(parseRecs(await unpackJson(await packJson(recsFile(recs))))).toEqual(recs);
   });
 });
 

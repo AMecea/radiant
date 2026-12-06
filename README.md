@@ -64,7 +64,7 @@ uv run radiant run      --plan examples/sample.yaml --preview 10    # 10s previe
 - **`state` / `set` / `forget`:** `state` prints what the workdir remembers (add `--json` for the raw record); `set <step>.<output>=<value>` pins a value you already know so a later step can consume it without running the producer; `forget <step>` drops a record so it runs again.
 - **Hooks:** optional `on_start` / `on_success` / `on_failure` / `on_pause` shell commands in the plan (`{name}`/`{step}`/`{code}`/`{url}`/`{message}` placeholders) — put `caffeinate` / `telegram` piping there.
 
-Step actions: `sync` (offset detect), `encode` (trim + replace audio + re-encode; braw & standard), `clip` (segment + 9:16 crop / face-track), `trim` (keep/drop a list of time ranges), `concat` (assemble several clips into one timeline, with transitions), `transcribe` (Whisper timestamps — segment-level `.txt`, plus optional word-level `.words.json` with `word_timestamps: true`), `recommend` (propose reel / short clips from the `.words.json` — writes the `.clips.json` textcut lists as *Recommended*), `ffmpeg` (general-purpose transcode/convert from basic parameters), `pipe` (compose stages via OS pipes), `shell` (arbitrary command / pipe stage), `upload` (rclone), `upload_stream` (stream a pipe straight to a remote), `youtube` (upload to YouTube), `braw_decode` (BRAW→raw source stage), `pause` (manual checkpoint). Run `radiant help` for the full list, or `radiant help <action>` for one action's parameters. See `examples/sample.yaml`, `examples/ffmpeg.yaml`, `examples/trim.yaml`, `examples/timeline.yaml`, `examples/pipe.yaml`, and `examples/youtube.yaml`.
+Step actions: `sync` (offset detect), `encode` (trim + replace audio + re-encode; braw & standard), `clip` (segment + 9:16 crop / face-track), `trim` (keep/drop a list of time ranges), `concat` (assemble several clips into one timeline, with transitions), `transcribe` (Whisper timestamps — segment-level `.txt`, plus optional word-level `.words.json` with `word_timestamps: true`), `recommend` (propose reel / short clips from the `.words.json` — writes the `.clips.json` textcut lists as *Recommended*), `hooks` (find short lines to open a reel with, for a theme or from slides — writes the `.hooks.json` textcut lists as *Hooks*), `ffmpeg` (general-purpose transcode/convert from basic parameters), `pipe` (compose stages via OS pipes), `shell` (arbitrary command / pipe stage), `upload` (rclone), `upload_stream` (stream a pipe straight to a remote), `youtube` (upload to YouTube), `braw_decode` (BRAW→raw source stage), `pause` (manual checkpoint). Run `radiant help` for the full list, or `radiant help <action>` for one action's parameters. See `examples/sample.yaml`, `examples/ffmpeg.yaml`, `examples/trim.yaml`, `examples/timeline.yaml`, `examples/pipe.yaml`, and `examples/youtube.yaml`.
 
 Each action declares its parameters and outputs uniformly (the `params` / `outputs` specs on its step class), so `radiant help <action>` documents every parameter — type, whether it's required, its default, and what it does — straight from the code. Required parameters are checked at `validate`/`run` time, and `${steps.<id>.<output>}` references are checked against the declared outputs.
 
@@ -130,6 +130,26 @@ A pipe runs as **one unit** — no intermediate file lands on disk, so there's n
 - **Who is asked:** by default the Claude API (`model`, default `claude-opus-5-5`; `effort`, default `high`), which needs `ANTHROPIC_API_KEY` in the environment. A whole recording is one request. Set `command` instead to pipe the prompt to any program that prints the answer — `command: "claude -p"` uses a logged-in Claude Code and needs no key.
 - `guidance` is free text for the model: the audience, where the clips are posted, what to prefer or avoid. `language` sets the language of titles and reasons (default: the transcript's).
 - The proposals are a starting point: open them in textcut, extend or trim the edges, and export.
+
+### `hooks` — lines to open a reel with
+
+A hook is a sentence or two put at the very start of a reel, ahead of the main clip, to stop people scrolling. `hooks` reads the same `.words.json`, asks Claude for the lines that would work best, and writes `<stem>.hooks.json`. Upload it next to the `.words.json` and textcut lists them as *Hooks*, each with a button that puts it at the start of a clip.
+
+```yaml
+- id: hooks
+  action: hooks
+  needs: [transcribe]
+  with:
+    words: "${steps.transcribe.words}"
+    theme: "God's patience is not delay."
+    material: "${vars.slides}"   # a PDF, an image, or text / Markdown; a list for several
+    count: 8                     # default 8; min_seconds / max_seconds default to 2 / 10
+```
+
+- **What the hook is about:** a `theme` in your own words, `material` the model reads first (the sermon's slides, your notes), or both. With neither, it proposes the strongest opening lines of the recording.
+- **A hook is always the speaker's own words.** The material tells the model what matters; the hooks are lines of the transcript, picked by line number like `recommend`'s clips, so they start and end on a phrase boundary.
+- **How the material reaches the model:** text and Markdown go into the prompt. With the Claude API, a PDF or an image is attached to the request. With `command`, nothing can be attached, so the prompt names the file's path and the command has to open it itself (`claude -p` can).
+- `count`, `language`, `guidance`, `model`, `effort`, `command` and `pause` work as in `recommend`.
 
 ### `pause` — manual checkpoints
 

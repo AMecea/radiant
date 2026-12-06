@@ -72,6 +72,11 @@ companion to radiant's `transcribe` step (`word_timestamps: true` → `<stem>.wo
   one has a title, a 0–100 score and the reason it should work. ▶ plays it, a click
   shows its words in the transcript, and **+ Clip** turns it into a normal clip that you
   trim, extend and export like any other. They also show as a thin band on the timeline.
+- **Hooks**: short lines to open a clip with, listed under *Recommended*. **Find
+  hooks…** writes a prompt for your AI: name a theme, or attach your slides (a PDF,
+  notes) to the chat, and it looks for the lines where the speaker says it best. ▶
+  plays one, **↥ Start** puts it at the start of the current clip (it plays first, then
+  the rest), and **+** makes it a clip of its own (see [Hooks](#hooks)).
 - **Export** the edit, the clips or a selection, with optional **processing**: *crop* to
   9:16 / 1:1 / 4:5… (drag the frame on a preview; a smaller size zooms in), *resize*, *captions*, *reduce noise*,
   *normalise loudness*. *Smooth joins* adds 10 ms audio fades at every cut, so word-level cuts
@@ -159,6 +164,7 @@ host's server. `?…` works too.
 | `recs`  | URL of a `.clips.json` with recommended clips. Without it, the file next to `words` is tried (`x.words.json` → `x.clips.json`) |
 | `rx`    | the recommended clips themselves, compressed like `tx` |
 | `ai`    | recommended clips an AI wrote onto the link, by line number: `412;12-19~92~A_title~Why_it_works;40-44~81~Another` (see [Recommended clips](#recommended-clips)) |
+| `hk`    | hooks an AI wrote onto the link, in the same form as `ai` (see [Hooks](#hooks)) |
 
 ```
 https://<host>/textcut/#media=https://x.org/talk.mp4&words=https://x.org/talk.words.json&sel=1:23.5-1:31
@@ -255,6 +261,41 @@ link still works, but opens the transcript without it.
 A list you brought yourself (an AI's answer, a dropped file) is kept in the browser
 for that recording and shown instead of the link's until you clear it with ✕. Sharing
 the link carries it along (`rx=`).
+
+
+### Hooks
+
+A hook is a short passage — a sentence or two — put at the very start of a reel, ahead
+of the main clip, to stop people scrolling. textcut doesn't pick hooks either: it
+shows the ones an AI found, in a **Hooks** list under *Recommended*.
+
+**Find hooks…** writes the prompt, the way *Ask an AI…* does for clips. You say what
+the hook should be about:
+
+- **Theme**: a sentence in your own words ("God's patience is not delay").
+- **A file you attach to the chat**: tick *I'll attach a file to the chat* and add your
+  slides, a PDF or your notes to the same message as the prompt. The prompt tells the
+  AI to read it first. textcut never sees the file: nothing is uploaded from the app.
+- Neither: the AI proposes the strongest opening lines of the recording.
+
+You also set how many hooks and how short (2 to 10 seconds by default). The theme and
+the tick are remembered for this recording. The answer comes back like the clips do:
+a link to click (the hooks are written onto it, after `hk=`) or JSON to paste back,
+with `"hooks"` where the clips' answer has `"clips"`. A hook is always the speaker's
+own words, a line of the transcript, never a sentence from your slides.
+
+Each hook has ▶ to hear it, **↥ Start** to put it at the start of the current clip (it
+becomes the clip's first segment; a hook put there before moves rather than playing
+twice) and **+** to make it a clip of its own. A hook taken from inside the clip's own
+passage is then heard twice, once as the opener and once in place, which is how a
+hook usually works.
+
+Asking for hooks leaves the recommended clips as they are, and the other way round.
+Hooks can also come from a file: a `"hooks"` list written like `"clips"`, either in
+the `.clips.json` or in a `<stem>.hooks.json` next to the transcript (radiant's
+`hooks` step writes that one; see the
+[main README](../README.md#hooks--lines-to-open-a-reel-with)). A shared link carries
+them with the clips.
 
 ### Hosting requirements
 

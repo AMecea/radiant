@@ -153,6 +153,12 @@ steps:
   in/out point; use a separate `trim` step when a clip needs several ranges dropped.
 - **`pause`** is a manual checkpoint: a normal run exits 0 at it and prints how to
   resume (`--step <next>-`); it does not halt under `--dry-run`/`--preview`.
+- **`recommend`** and **`hooks`** read the `.words.json` from `transcribe` (with
+  `word_timestamps: true`) and ask Claude for passages: `recommend` writes
+  `<stem>.clips.json` (reels), `hooks` writes `<stem>.hooks.json` (a sentence or two to
+  open a reel with, for a `theme` and / or `material` such as a slides PDF). Both need
+  `ANTHROPIC_API_KEY`, or `command: "claude -p"`; upload the file next to the
+  `.words.json` and textcut lists them.
 - **BRAW** (`braw_decode`, BRAW-aware `encode`) needs the `braw-decode` binary at
   `lib/braw-decode/braw-decode`; it's specific to Blackmagic RAW input.
 - **`upload`/`youtube`** are skipped under `--preview`; YouTube prompts for OAuth on

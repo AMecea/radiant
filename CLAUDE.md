@@ -45,7 +45,7 @@ deploy to GitHub Pages).
 - `radiant/steps/base.py` — `Step`, `Param`, `Output`, `StepContext`, `PauseSignal`.
 - `radiant/steps/__init__.py` — the action registry.
 - Steps: `ffmpeg` (general), `trim` (subclasses `FfmpegStep`), `concat`, `clip`, `encode`,
-  `sync`, `transcribe`, `recommend`, `upload`, `upload_stream`, `youtube`, `shell`, `pipe`, `pause`,
+  `sync`, `transcribe`, `recommend`, `hooks`, `upload`, `upload_stream`, `youtube`, `shell`, `pipe`, `pause`,
   `braw_decode`.
 
 Adding or changing a step: declare its `params` / `outputs` on the step class (that is
@@ -86,5 +86,9 @@ keys and generated file names still say `textcut`.
 - The prompt that picks the clips exists twice: `radiant/steps/recommend.py` (run
   unattended) and `textcut/src/core/recprompt.ts` ("Ask an AI…", pasted by hand), with
   the same line-breaking rule and answer shape. Change them together.
+- Hooks (short lines to open a clip with) work the same way: the `hooks` step
+  (`radiant/steps/hooks.py`) writes `<stem>.hooks.json`, which textcut reads next to the
+  `.words.json` (`recs.ts` reads a `"hooks"` list like `"clips"`), and its prompt is
+  `buildHookPrompt` in `recprompt.ts` ("Find hooks…"). Change them together.
 - `textcut/src/core/radiant.ts` emits a plan for radiant's `ffmpeg` step, so parameter
   changes in `radiant/steps/ffmpeg.py` must be mirrored there.

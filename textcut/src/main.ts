@@ -1,7 +1,7 @@
 import "./style.css";
 import { APP_NAME } from "./core/app";
 import { readLink, unpackJson, type LinkParams } from "./core/link";
-import { parseRecs, siblingRecsUrl } from "./core/recs";
+import { parseRecs, siblingRecsUrl, type Rec } from "./core/recs";
 import { h, toast } from "./app/dom";
 import { Editor } from "./app/editor";
 import { openView, type OpenResult } from "./app/open-view";
@@ -58,12 +58,13 @@ async function boot(): Promise<void> {
 }
 
 /**
- * Recommended clips for the recording: packed in the link, at the URL the link
- * names, or — by convention — in the `.clips.json` next to the `.words.json`.
- * Only a source the link names is worth an error; the conventional file usually
- * isn't there.
+ * Recommended clips and hooks for the recording: packed in the link, at the URL
+ * the link names, or — by convention — in the `.clips.json` (and `.hooks.json`)
+ * next to the `.words.json`. Only a source the link names is worth an error; the
+ * conventional files usually aren't there.
  */
 async function loadRecs(link: LinkParams, target: Editor): Promise<void> {
+  const isHook = (r: Rec) => r.kind === "hook";
   if (link.ai) {
     // An AI wrote them onto the link: they are this person's list now, like a pasted answer.
     try {
@@ -73,16 +74,37 @@ async function loadRecs(link: LinkParams, target: Editor): Promise<void> {
     } catch (e) {
       toast(`The clips in the link: ${(e as Error).message}`, "err", 7000);
     }
-    return;
+  } else {
+    const guess = link.rx || link.recs || !link.words ? null : siblingRecsUrl(link.words);
+    try {
+      const recs = link.rx ? parseRecs(await unpackJson(link.rx))
+        : link.recs ? await loadRecsUrl(link.recs)
+        : guess ? await loadRecsUrl(guess) : null;
+      if (recs && editor === target) {
+        const from = link.rx ? { rx: link.rx } : link.recs ? { recs: link.recs } : {};
+        target.setRecs(recs, from, "clip");
+        if (recs.some(isHook)) target.setRecs(recs, from, "hook");
+      }
+    } catch (e) {
+      if (!guess && editor === target) toast(`Couldn't load the recommended clips: ${(e as Error).message}`, "err", 5000);
+    }
   }
-  const guess = link.rx || link.recs || !link.words ? null : siblingRecsUrl(link.words);
-  try {
-    const recs = link.rx ? parseRecs(await unpackJson(link.rx))
-      : link.recs ? await loadRecsUrl(link.recs)
-      : guess ? await loadRecsUrl(guess) : null;
-    if (recs && editor === target) target.setRecs(recs, link.rx ? { rx: link.rx } : link.recs ? { recs: link.recs } : {});
-  } catch (e) {
-    if (!guess && editor === target) toast(`Couldn't load the recommended clips: ${(e as Error).message}`, "err", 5000);
+  // hooks in a file of their own, next to the transcript
+  const hooksUrl = link.rx || !link.words ? null : siblingRecsUrl(link.words, "hooks");
+  if (hooksUrl) {
+    try {
+      const hooks = (await loadRecsUrl(hooksUrl)).filter(isHook);
+      if (hooks.length && editor === target) target.setRecs(hooks, {}, "hook");
+    } catch { /* usually not there */ }
+  }
+  if (link.hk && editor === target) {
+    try {
+      const n = target.useAiLink(link.hk, "hook");
+      toast(n ? `${n} hook${n > 1 ? "s" : ""} from the AI's link — play them, then “↥ Start” puts one at the start of your clip`
+              : "None of the hooks in the link fall inside this transcript", n ? "ok" : "info", 4500);
+    } catch (e) {
+      toast(`The hooks in the link: ${(e as Error).message}`, "err", 7000);
+    }
   }
 }
 
@@ -95,8 +117,12 @@ document.addEventListener("drop", async (e) => {
   const recs = files.find(isRecsFile);
   if (recs) {
     try {
-      const n = editor.setRecs(parseRecs(await recs.text()));
-      toast(n ? `${n} recommended clip${n > 1 ? "s" : ""} from ${recs.name}` : `${recs.name} has no clips for this recording`, n ? "ok" : "info");
+      const list = parseRecs(await recs.text());
+      const hooks = list.some((r) => r.kind === "hook") ? editor.setRecs(list, null, "hook") : 0;
+      // a file of hooks alone leaves the recommended clips as they are
+      const n = list.some((r) => r.kind !== "hook") || !hooks ? editor.setRecs(list, null, "clip") : 0;
+      const what = [n ? `${n} recommended clip${n > 1 ? "s" : ""}` : "", hooks ? `${hooks} hook${hooks > 1 ? "s" : ""}` : ""].filter(Boolean).join(" and ");
+      toast(what ? `${what} from ${recs.name}` : `${recs.name} has no clips for this recording`, what ? "ok" : "info");
     } catch (err) {
       toast(`${recs.name}: ${(err as Error).message}`, "err", 5000);
     }

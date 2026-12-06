@@ -17,7 +17,15 @@ import { endsSentence, type Word } from "./transcript";
  * form radiant uses). Or — when the recording was opened from a link — a link: the
  * recording's own, with the clips added to its end (`ai=`, see {@link readRecLink}),
  * so that clicking it in the chat opens the recording with the clips in place.
+ *
+ * Hooks are asked for the same way ({@link buildHookPrompt}): short passages to open
+ * a clip with, found for a theme the editor names or for material they attach to
+ * the chat (slides, a PDF, notes). They come back in the same two forms, on `hk=`
+ * in a link. radiant's `hooks` step (radiant/steps/hooks.py) has the same prompt.
  */
+
+/** What an AI is asked for: clips to post, or hooks to open one with. */
+export type AskKind = "clip" | "hook";
 
 export interface PromptLine {
   /** start of its first word / end of its last, seconds */
@@ -102,7 +110,42 @@ For two clips, the end of the link would look like this:
 Answer with the link and nothing else, as a Markdown link so it can be clicked: [Open the clips](the whole link)`;
 }
 
-/** How the `ai=` value starts: the number of lines the clips are counted in. */
+/** What a hook's answer looks like, as JSON. */
+const HOOK_JSON_ANSWER = (lang: string) => `For each hook give:
+- "title": a few words that name it, in ${lang} — the editor scans these to pick one.
+- "score": 0-100, how well it would open a short. Be discriminating: reserve 90+ for hooks you would use as they are, and let weaker ones score lower.
+- "why": one sentence, in ${lang}, on why it would stop the scroll and anything the editor should check.
+- "tags": one to three short labels in ${lang} for the kind of hook (question, claim, story, promise, ...).
+- "parts": the line numbers it covers, as {"from": first line, "to": last line}, inclusive. For a single line, the same number twice.
+
+Answer with one JSON object and nothing else, in this shape:
+{"hooks": [{"title": "...", "score": 90, "why": "...", "tags": ["..."], "parts": [{"from": 12, "to": 12}]}]}`;
+
+/** The hooks as a link: written at the end of the recording's address, after `hk=`. */
+function hookLinkAnswer(link: string, lang: string): string {
+  const tail = link.slice(link.lastIndexOf("hk="));
+  return `For each hook decide:
+- its lines: the line numbers it covers, first-last, inclusive.
+- a score: 0-100, how well it would open a short. Be discriminating: reserve 90+ for hooks you would use as they are, and let weaker ones score lower.
+- a title: a few words that name it, in ${lang} — the editor scans these to pick one.
+- why: one sentence, in ${lang}, on why it would stop the scroll.
+
+Your answer is one link, which opens the recording with your hooks in it. Build it by copying this address exactly, character for character, and writing the hooks straight after it:
+
+${link}
+
+Write each hook as lines~score~title~why and put ; between hooks:
+- lines: first-last, like 12-13 (a single line: 12-12).
+- title and why: write _ in place of every space. Keep accented letters as they are (ă, ș, é). Do not use the characters & # % ~ ; ( ) " or line breaks in them; reword instead.
+- No spaces anywhere in the link, and nothing after the last hook.
+
+For two hooks, the end of the link would look like this:
+…${tail}12-12~93~Why_hasn't_he_come_yet?~A_question_everybody_has_asked;48-49~84~The_door_that_stayed_open~The_first_line_of_a_story
+
+Answer with the link and nothing else, as a Markdown link so it can be clicked: [Open the hooks](the whole link)`;
+}
+
+/** How the `ai=` (or `hk=`) value starts: the number of lines the clips are counted in. */
 export function recLinkStub(nLines: number): string {
   return `${nLines};`;
 }
@@ -137,6 +180,60 @@ ${numbered}
 </transcript>`;
 }
 
+export interface HookPromptOptions {
+  count: number;
+  minSeconds: number;
+  maxSeconds: number;
+  /** language for titles, tags and reasons, as a name or a code */
+  language: string;
+  /** what the hook should be about, in the editor's words */
+  theme?: string;
+  /**
+   * The editor attaches material to the chat themselves (slides, a PDF, notes):
+   * the AI is told to read it. textcut never sees the file.
+   */
+  attached?: boolean;
+  /** anything else the AI should know */
+  guidance?: string;
+  /** Answer with a link: the address to add the hooks to, ending in `hk=<number of lines>;`. */
+  link?: string;
+}
+
+/**
+ * The whole message that asks an AI for hooks: short passages to open a short video
+ * with, on the editor's theme or from the material they attach.
+ */
+export function buildHookPrompt(lines: readonly PromptLine[], o: HookPromptOptions): string {
+  const numbered = lines.map((l, i) => `${i + 1} [${clock(l.s)}] ${l.text}`).join("\n");
+  const theme = o.theme?.trim(), guidance = o.guidance?.trim();
+  const about = (theme ? `\nThe editor wants hooks on this theme:\n${theme}\n` : "")
+    + (o.attached ? `\nThe editor attached material to this message (slides, a PDF, notes). Read it first: it shows what the message is about and which points matter most. A hook is still a line of the transcript, in the speaker's own words, never a sentence taken from the material.\n` : "");
+  const onTheme = theme || o.attached
+    ? `- It is on ${theme ? "the theme" : "what the material is about"}: the line where the speaker says it most sharply, not one that only mentions it.\n` : "";
+  const extra = guidance ? `\nWhat the editor asked for:\n${guidance}\n` : "";
+  const lang = o.language.trim() || "the transcript's language";
+  return `You are finding hooks in a recording: short passages that an editor will put at the very start of a short vertical video (Instagram Reels, YouTube Shorts, TikTok), ahead of the main clip, to stop people scrolling. The editor will listen to the first few on your list and use one, so a hook that only makes sense with the sentences around it costs them time.
+
+Below is the full transcript, one numbered line per phrase, each with the time it starts. It was transcribed automatically, so expect misheard words and missing punctuation.
+${about}
+Propose the ${o.count} best hooks, each between ${Math.round(o.minSeconds)} and ${Math.round(o.maxSeconds)} seconds long (a line's length is the gap to the next line's start time). A hook is usually one line, sometimes two or three in a row.
+
+What makes a hook work:
+${onTheme}- It makes the viewer need what comes next: a question, a bold or surprising claim, a tension, the first line of a story.
+- It is whole as spoken: it starts where a sentence starts and ends where the speaker's voice lands, never in the middle of a thought.
+- It stands alone. Someone who has never heard the speaker gets it with no context: no "as I said", no pronoun whose referent was left behind.
+- It is the speaker at their most direct and alive, not a reading, a list or an explanation.
+- Prefer variety: different angles, from different parts of the recording; do not overlap hooks.
+
+Announcements, greetings, prayers read out and housekeeping are not hooks. If the recording has fewer than ${o.count} lines that would really work, return fewer.
+${extra}
+${o.link ? hookLinkAnswer(o.link, lang) : HOOK_JSON_ANSWER(lang)}
+
+<transcript>
+${numbered}
+</transcript>`;
+}
+
 /** "12-19", "12-19,40-44" — and "12" for a single line */
 const LINK_LINES = /^\d+(-\d+)?(,\d+(-\d+)?)*$/;
 
@@ -151,11 +248,12 @@ const LINK_LINES = /^\d+(-\d+)?(,\d+(-\d+)?)*$/;
  * the fields are told apart by what they look like, not by their place, and a clip
  * that makes no sense is skipped.
  */
-export function readRecLink(value: string, lines: readonly PromptLine[]): Rec[] {
+export function readRecLink(value: string, lines: readonly PromptLine[], kind: AskKind = "clip"): Rec[] {
+  const many = kind === "hook" ? "hooks" : "clips";
   const pieces = value.trim().split(";").map((x) => x.trim()).filter(Boolean);
   if (pieces.length && /^\d+$/.test(pieces[0]!)) {
     if (Number(pieces[0]) !== lines.length) {
-      throw new Error("These clips were made for another recording, or an older version of this one. Ask the AI again with a fresh prompt.");
+      throw new Error(`These ${many} were made for another recording, or an older version of this one. Ask the AI again with a fresh prompt.`);
     }
     pieces.shift();
   }
@@ -178,13 +276,13 @@ export function readRecLink(value: string, lines: readonly PromptLine[]): Rec[] 
     const words = rest.filter((_, i) => i !== si).map(text).filter(Boolean);
     return [{ title: words[0] ?? "", why: words.slice(1).join(" "), ...(score != null ? { score } : {}), ranges }];
   });
-  if (!clips.length) throw new Error("The link has no clips that point at lines of this transcript. Was it made from this recording's prompt?");
-  return parseRecs(clips);
+  if (!clips.length) throw new Error(`The link has no ${many} that point at lines of this transcript. Was it made from this recording's prompt?`);
+  return parseRecs(kind === "hook" ? { hooks: clips } : clips);
 }
 
-/** The `ai=` value of a link somewhere in `text`, URL-decoded; null when there is none. */
+/** The `ai=` (or `hk=`) value of a link somewhere in `text`, URL-decoded; null when there is none. */
 export function findRecLink(text: string): string | null {
-  const m = text.match(/[#&?]ai=([^\s&<>"\])]+)/);
+  const m = text.match(/[#&?](?:ai|hk)=([^\s&<>"\])]+)/);
   if (!m) return null;
   const raw = m[1]!.replace(/\+/g, " ");
   try { return decodeURIComponent(raw); } catch { return raw; }
@@ -200,22 +298,25 @@ function lineNo(v: unknown): number {
  * times. Tolerates prose or a code fence around the JSON, and an answer that gives
  * `ranges` in seconds instead of line numbers. An answer that is a link (pasted
  * because it wouldn't click) is read as one. Throws with a message for the person
- * who pasted it when nothing usable is found.
+ * who pasted it when nothing usable is found. With `kind` "hook", what it finds
+ * are hooks (listed under "hooks" — or "clips", by an AI that kept the old word).
  */
-export function readRecAnswer(text: string, lines: readonly PromptLine[]): Rec[] {
+export function readRecAnswer(text: string, lines: readonly PromptLine[], kind: AskKind = "clip"): Rec[] {
+  const many = kind === "hook" ? "hooks" : "clips";
   const linked = findRecLink(text);
-  if (linked != null && !/"clips"\s*:/.test(text)) return readRecLink(linked, lines);
+  if (linked != null && !/"(clips|hooks)"\s*:/.test(text)) return readRecLink(linked, lines, kind);
   const open = text.search(/[{[]/);
   const close = Math.max(text.lastIndexOf("}"), text.lastIndexOf("]"));
-  if (open < 0 || close <= open) throw new Error("That doesn't look like the AI's answer — it should contain { \"clips\": [ … ] }.");
+  if (open < 0 || close <= open) throw new Error(`That doesn't look like the AI's answer — it should contain { "${many}": [ … ] }.`);
   let data: unknown;
   try {
     data = JSON.parse(text.slice(open, close + 1));
   } catch {
     throw new Error("The answer is cut off or isn't valid JSON. Copy the AI's whole answer, or ask it to send the JSON again.");
   }
-  const list: unknown = Array.isArray(data) ? data : (data as { clips?: unknown } | null)?.clips;
-  if (!Array.isArray(list)) throw new Error("The answer has no \"clips\" list.");
+  const got = (data ?? {}) as { clips?: unknown; hooks?: unknown };
+  const list: unknown = Array.isArray(data) ? data : kind === "hook" ? got.hooks ?? got.clips : got.clips ?? got.hooks;
+  if (!Array.isArray(list)) throw new Error(`The answer has no "${many}" list.`);
 
   const clips = list.flatMap((item): Array<Record<string, unknown>> => {
     if (!item || typeof item !== "object") return [];
@@ -228,7 +329,7 @@ export function readRecAnswer(text: string, lines: readonly PromptLine[]): Rec[]
     });
     return ranges.length ? [{ ...o, ranges }] : [];
   });
-  const recs = parseRecs(clips);
-  if (!recs.length) throw new Error("None of the clips in the answer point at lines of this transcript. Was it made from this recording's prompt?");
+  const recs = parseRecs(kind === "hook" ? { hooks: clips } : clips);
+  if (!recs.length) throw new Error(`None of the ${many} in the answer point at lines of this transcript. Was it made from this recording's prompt?`);
   return recs;
 }
