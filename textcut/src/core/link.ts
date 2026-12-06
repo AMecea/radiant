@@ -24,6 +24,7 @@ import type { TimeRange } from "./ranges";
  *   rx     the recommended clips themselves, packed like `tx`
  *   ai     recommended clips as an AI wrote them onto the link, by line number:
  *          "412;12-19~92~A_title~Why;40-44~81~Another" (see core/recprompt.ts)
+ *   hk     hooks an AI wrote onto the link, in the same form as `ai`
  */
 export interface LinkParams {
   words?: string;
@@ -45,6 +46,8 @@ export interface LinkParams {
   rx?: string;
   /** recommended clips an AI added to the link (see readRecLink in ./recprompt) */
   ai?: string;
+  /** hooks an AI added to the link, written like `ai` */
+  hk?: string;
 }
 
 /** A ready-to-run export, shared in a link (`x=`, deflate + base64url JSON). */
@@ -94,6 +97,8 @@ export function readLink(loc: { search: string; hash: string }): LinkParams {
   if (rx) out.rx = rx;
   const ai = get("ai");
   if (ai) out.ai = ai;
+  const hk = get("hk");
+  if (hk) out.hk = hk;
   const clips = get("clips");
   if (clips) out.clips = decodeRanges(clips);
   const reels = get("reels");
@@ -127,6 +132,7 @@ export function buildLink(base: string, p: LinkParams): string {
   if (p.rx) h.set("rx", p.rx);
   if (p.tx) h.set("tx", p.tx); // last: it's the long one
   if (p.ai) h.set("ai", p.ai); // after everything: an AI writes its clips onto the end
+  if (p.hk) h.set("hk", p.hk); // …or its hooks
   const frag = h.toString().replace(/%2F/gi, "/").replace(/%3A/gi, ":").replace(/%2C/gi, ",").replace(/%3B/gi, ";").replace(/%7E/gi, "~");
   return `${base.replace(/#.*$/, "")}#${frag}`;
 }

@@ -17,8 +17,14 @@ import type { Word } from "./transcript";
  * `ranges` are seconds (or clock times) in the recording, played back to back; one
  * range is the usual case. They don't have to be exact: every range is snapped to
  * the words it covers.
+ *
+ * Hooks are recommendations of another kind: a short passage (a sentence or two) to
+ * open a clip with. They are written the same way, in a `"hooks"` list — in the
+ * same file, or in a `<stem>.hooks.json` of their own.
  */
 export interface Rec {
+  /** a hook: a short passage to open a clip with, rather than a clip of its own */
+  kind?: "hook";
   title: string;
   /** 0–100, higher is better; null when the file gives none */
   score: number | null;
@@ -33,9 +39,12 @@ export interface PlacedRec extends Rec {
   parts: WordRange[];
 }
 
+type RecEntry = { title: string; score?: number; why?: string; tags?: string[]; ranges: Array<[number, number]> };
+
 export interface RecsFile {
   v: 1;
-  clips: Array<{ title: string; score?: number; why?: string; tags?: string[]; ranges: Array<[number, number]> }>;
+  clips: RecEntry[];
+  hooks?: RecEntry[];
 }
 
 function time(v: unknown): number {
@@ -59,22 +68,31 @@ function range(v: unknown): TimeRange | null {
  * Read a recommendations file (parsed JSON, or its text). Lenient about shape —
  * a bare list works, a single range can be `start` / `end` on the clip, `reason`
  * is read as `why` — and silent about clips it can't make sense of. Best first.
+ * What is in a `"hooks"` list, or says `"kind": "hook"`, is a hook.
  */
 export function parseRecs(input: unknown): Rec[] {
   if (typeof input === "string") return parseRecs(JSON.parse(input));
-  const list: unknown = Array.isArray(input) ? input : (input as { clips?: unknown } | null)?.clips;
-  if (!Array.isArray(list)) throw new Error("Not a recommendations file: expected { \"clips\": [ … ] }");
+  const file = (Array.isArray(input) ? { clips: input } : input ?? {}) as { clips?: unknown; hooks?: unknown };
+  if (!Array.isArray(file.clips) && !Array.isArray(file.hooks)) {
+    throw new Error("Not a recommendations file: expected { \"clips\": [ … ] }");
+  }
+  const entries = [
+    ...(Array.isArray(file.clips) ? file.clips : []).map((item: unknown) => ({ item, hook: false })),
+    ...(Array.isArray(file.hooks) ? file.hooks : []).map((item: unknown) => ({ item, hook: true })),
+  ];
   const out: Rec[] = [];
-  for (const item of list) {
+  for (const { item, hook } of entries) {
     if (!item || typeof item !== "object") continue;
     const o = item as Record<string, unknown>;
+    const isHook = hook || o.kind === "hook";
     const raw = Array.isArray(o.ranges) ? o.ranges : [o];
     const ranges = raw.map(range).filter((r): r is TimeRange => !!r);
     if (!ranges.length) continue;
     const score = typeof o.score === "number" && Number.isFinite(o.score) ? o.score : null;
     const tags = Array.isArray(o.tags) ? o.tags : typeof o.tags === "string" ? o.tags.split(",") : [];
     out.push({
-      title: String(o.title ?? o.name ?? "").trim() || `Clip ${out.length + 1}`,
+      ...(isHook ? { kind: "hook" as const } : {}),
+      title: String(o.title ?? o.name ?? "").trim() || `${isHook ? "Hook" : "Clip"} ${out.length + 1}`,
       score,
       why: String(o.why ?? o.reason ?? "").trim(),
       tags: tags.map((t) => String(t).trim()).filter(Boolean),
@@ -114,20 +132,22 @@ export function placeRecs(recs: readonly Rec[], words: readonly Word[]): PlacedR
 
 /** The file form of a list of recommendations (also what a link carries, packed). */
 export function recsFile(recs: readonly Rec[]): RecsFile {
-  return {
-    v: 1,
-    clips: recs.map((r) => ({
-      title: r.title,
-      ...(r.score != null ? { score: r.score } : {}),
-      ...(r.why ? { why: r.why } : {}),
-      ...(r.tags.length ? { tags: r.tags } : {}),
-      ranges: r.ranges.map((x) => [+x.s.toFixed(2), +x.e.toFixed(2)] as [number, number]),
-    })),
-  };
+  const entry = (r: Rec): RecEntry => ({
+    title: r.title,
+    ...(r.score != null ? { score: r.score } : {}),
+    ...(r.why ? { why: r.why } : {}),
+    ...(r.tags.length ? { tags: r.tags } : {}),
+    ranges: r.ranges.map((x) => [+x.s.toFixed(2), +x.e.toFixed(2)] as [number, number]),
+  });
+  const hooks = recs.filter((r) => r.kind === "hook").map(entry);
+  return { v: 1, clips: recs.filter((r) => r.kind !== "hook").map(entry), ...(hooks.length ? { hooks } : {}) };
 }
 
-/** Where a transcript's recommendations live by convention: `x.words.json` → `x.clips.json`. */
-export function siblingRecsUrl(wordsUrl: string): string | null {
+/**
+ * Where a transcript's recommendations live by convention: `x.words.json` →
+ * `x.clips.json` (and `x.hooks.json` for its hooks).
+ */
+export function siblingRecsUrl(wordsUrl: string, kind: "clips" | "hooks" = "clips"): string | null {
   const m = wordsUrl.match(/^([^?#]*)\.words\.json([?#].*)?$/i);
-  return m ? `${m[1]}.clips.json${m[2] ?? ""}` : null;
+  return m ? `${m[1]}.${kind}.json${m[2] ?? ""}` : null;
 }

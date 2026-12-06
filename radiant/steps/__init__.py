@@ -6,6 +6,7 @@ from .clip import ClipStep
 from .concat import ConcatStep
 from .encode import EncodeStep
 from .ffmpeg import FfmpegStep
+from .hooks import HooksStep
 from .pause import PauseStep
 from .pipe import PipeStep
 from .recommend import RecommendStep
@@ -20,7 +21,7 @@ from .youtube import YouTubeUploadStep
 _STEP_CLASSES = [
     SyncStep, EncodeStep, ClipStep, TranscribeStep, UploadStep,
     PauseStep, FfmpegStep, BrawDecodeStep, PipeStep, ShellStep, UploadStreamStep,
-    TrimStep, YouTubeUploadStep, ConcatStep, RecommendStep,
+    TrimStep, YouTubeUploadStep, ConcatStep, RecommendStep, HooksStep,
 ]
 
 REGISTRY: dict[str, type[Step]] = {cls.action: cls for cls in _STEP_CLASSES}

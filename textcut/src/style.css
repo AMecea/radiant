@@ -279,6 +279,7 @@ strong.reel-name { overflow: hidden; text-overflow: ellipsis; white-space: nowra
 .recs header { display: flex; align-items: center; gap: 8px; }
 .recs h3 { margin: 0; font-size: 14px; }
 .recs header .muted { font-size: 12.5px; }
+.recs ol + header, .recs .hint + header { margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
 .recs ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .recs li {
   display: flex; align-items: flex-start; gap: 8px; padding: 6px; border-radius: 7px;

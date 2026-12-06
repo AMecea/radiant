@@ -13,7 +13,9 @@ import {
 } from "../core/edits";
 import { buildLink, packJson, packPreset, unpackPreset, type ExportPreset, type LinkParams } from "../core/link";
 import { parseRecs, placeRecs, recsFile, type PlacedRec, type Rec, type RecsFile } from "../core/recs";
-import { buildRecPrompt, promptLines, readRecAnswer, readRecLink, recLinkStub, type PromptLine } from "../core/recprompt";
+import {
+  buildHookPrompt, buildRecPrompt, promptLines, readRecAnswer, readRecLink, recLinkStub, type AskKind, type PromptLine,
+} from "../core/recprompt";
 import { captionLayout, FONTS, type CaptionLayout } from "../core/captions";
 import { cropRect, cropZoom, dragCropCorner, MAX_ZOOM, normalizeOps, zoomSize, type Corner } from "../core/ops";
 import { copyText, download, h, isTyping, modal, toast } from "./dom";
@@ -1131,26 +1133,42 @@ export class Editor {
     try { this.setRecs(parseRecs(saved)); } catch { this.renderRecs(); }
   }
 
+  /** Where the theme last asked for, for this recording's hooks, is kept. */
+  private get askHookKey(): string {
+    return this.clipsKey.replace(".clips.", ".askhook.");
+  }
+
   /**
    * Show these recommended clips (replacing any shown before). `link` is how a
    * shared link should name them; leave it out for a list the person brought
    * themselves (an AI's answer, a dropped file). Their own list is kept in the
    * browser for this recording and wins over the link's until they clear it.
-   * Returns how many clips are now shown.
+   *
+   * With `only`, just the clips or just the hooks are replaced, and the other kind
+   * stays as it is. Returns how many (of that kind) are now shown.
    */
-  setRecs(recs: readonly Rec[], link: Pick<LinkParams, "recs" | "rx"> | null = null): number {
+  setRecs(recs: readonly Rec[], link: Pick<LinkParams, "recs" | "rx"> | null = null, only?: AskKind): number {
+    const isHook = (r: Rec) => r.kind === "hook";
+    const mine = (r: Rec) => !only || isHook(r) === (only === "hook");
+    const shown = () => this.recs.filter(mine).length;
+    const others: Rec[] = only ? this.recs.filter((r) => !mine(r)) : [];
     if (link) {
-      if (loadJson<RecsFile>(this.recsKey)) return this.recs.length;
-    } else if (recs.length) {
-      saveJson(this.recsKey, recsFile(recs));
-    } else {
-      try { localStorage.removeItem(this.recsKey); } catch { /* private mode */ }
+      const saved = loadJson<RecsFile>(this.recsKey);
+      if (saved && (!only || (only === "hook" ? saved.hooks : saved.clips)?.length)) return shown();
     }
-    this.recs = placeRecs(recs, this.words);
-    this.recsLink = link;
+    const all = [...others, ...recs.filter(mine)];
+    if (!link) {
+      if (all.length) saveJson(this.recsKey, recsFile(all));
+      else try { localStorage.removeItem(this.recsKey); } catch { /* private mode */ }
+    }
+    // clips, then hooks: the order they are listed in
+    this.recs = placeRecs([...all.filter((r) => !isHook(r)), ...all.filter(isHook)], this.words);
+    // their own → packed into a shared link; the other kind's link is kept when it names something
+    this.recsLink = !link ? null : !others.length ? link
+      : this.recsLink && (Object.keys(this.recsLink).length ? this.recsLink : link);
     this.timeline.setRecs(this.recs.flatMap((r) => this.recRanges(r)));
     this.renderRecs();
-    return this.recs.length;
+    return shown();
   }
 
   /** A recommendation's segments, padded like a selection of the same words. */
@@ -1176,6 +1194,24 @@ export class Editor {
     this.clipsEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
 
+  /** Whether the current clip opens with this hook. */
+  private hookOpens(rec: PlacedRec): boolean {
+    const parts = this.reels[this.active]?.parts ?? [], hook = this.recRanges(rec);
+    return hook.length > 0 && hook.every((c, i) => !!parts[i] && Math.abs(parts[i]!.s - c.s) < 0.01 && Math.abs(parts[i]!.e - c.e) < 0.01);
+  }
+
+  /** Put a hook at the start of the current clip: it plays first, then what the clip had. */
+  private openClipWith(rec: PlacedRec): void {
+    const reel = this.currentReel(), hook = this.recRanges(rec);
+    const same = (a: Clip, b: Clip) => Math.abs(a.s - b.s) < 0.01 && Math.abs(a.e - b.e) < 0.01;
+    // a hook put there before moves, rather than playing twice
+    const rest = reel.parts.filter((c) => !hook.some((x) => same(c, x)));
+    reel.parts = [...hook, ...rest];
+    this.clipsChanged();
+    toast(rest.length ? `“${rec.title}” now opens ${reel.name}` : `“${rec.title}” opens ${reel.name} — now add the passage it leads into`);
+    this.clipsEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+
   private showRec(rec: PlacedRec): void {
     const first = rec.parts[0]!;
     this.seek(this.words[first.a]!.s);
@@ -1187,28 +1223,45 @@ export class Editor {
   private renderRecs(): void {
     const el = this.recsEl;
     el.replaceChildren();
-    el.append(h("header", {},
-      h("h3", {}, "Recommended"),
-      h("span", { class: "muted" }, !this.recs.length ? "none yet" : this.narrow ? String(this.recs.length) : `${this.recs.length} for reels & shorts`),
+    const clips = this.recs.filter((r) => r.kind !== "hook"), hooks = this.recs.filter((r) => r.kind === "hook");
+    const head = (title: string, count: string, ask: string, askTitle: string, kind: AskKind, n: number) => h("header", {},
+      h("h3", {}, title),
+      h("span", { class: "muted" }, count),
       h("span", { class: "spacer" }),
-      h("button", { title: "Get a prompt for the AI you use, and paste its answer back", onclick: () => this.openAskAi() }, "Ask an AI…"),
-      this.recs.length
-        ? h("button", { class: "icon", title: "Clear the recommendations", onclick: () => this.setRecs([]) }, "✕")
-        : null));
-    if (!this.recs.length) {
-      el.append(h("p", { class: "hint" }, "Passages worth posting as reels or shorts, picked from this transcript. ",
-        "“Ask an AI…” gives you a prompt for ChatGPT, Claude, Gemini or any other AI you use."));
-      return;
-    }
+      h("button", { title: askTitle, onclick: () => this.openAskAi(kind) }, ask),
+      n ? h("button", { class: "icon", title: `Clear the ${kind === "hook" ? "hooks" : "recommendations"}`, onclick: () => this.setRecs([], null, kind) }, "✕") : null);
+
+    el.append(head("Recommended",
+      !clips.length ? "none yet" : this.narrow ? String(clips.length) : `${clips.length} for reels & shorts`,
+      "Ask an AI…", "Get a prompt for the AI you use, and paste its answer back", "clip", clips.length));
+    el.append(clips.length ? this.recList(clips) : h("p", { class: "hint" }, "Passages worth posting as reels or shorts, picked from this transcript. ",
+      "“Ask an AI…” gives you a prompt for ChatGPT, Claude, Gemini or any other AI you use."));
+
+    el.append(head("Hooks",
+      !hooks.length ? "none yet" : this.narrow ? String(hooks.length) : `${hooks.length} to open a clip with`,
+      "Find hooks…", "Get a prompt that finds hooks for a theme, or from slides you attach to the chat", "hook", hooks.length));
+    el.append(hooks.length ? this.recList(hooks) : h("p", { class: "hint" }, "Short lines to open a clip with, found for a theme you name or from your slides. ",
+      "“Find hooks…” gives you the prompt."));
+    this.highlightPlayingClip();
+  }
+
+  /** A list of recommendations (clips or hooks), each to play, look at and use. */
+  private recList(recs: readonly PlacedRec[]): HTMLElement {
     const list = h("ol", {});
-    this.recs.forEach((rec, i) => {
+    for (const rec of recs) {
+      const i = this.recs.indexOf(rec);
+      const hook = rec.kind === "hook";
       const parts = this.recRanges(rec);
       const dur = parts.reduce((n, c) => n + (c.e - c.s), 0);
-      const made = this.reelOfRec(rec);
+      const made = hook ? -1 : this.reelOfRec(rec);
+      const opens = hook && this.hookOpens(rec);
       const meta = [fmtDur(dur), `at ${fmtShort(parts[0]!.s)}`, parts.length > 1 ? `${parts.length} segments` : "", ...rec.tags]
         .filter(Boolean).join(" · ");
-      list.append(h("li", { class: made >= 0 ? "made" : "" },
-        rec.score != null ? h("span", { class: "rec-score mono", title: "How well it should work as a reel, 0–100" }, String(rec.score)) : null,
+      const reelName = this.reels[this.active]?.name ?? "a new clip";
+      list.append(h("li", { class: made >= 0 || opens ? "made" : "" },
+        rec.score != null
+          ? h("span", { class: "rec-score mono", title: hook ? "How well it should open a reel, 0–100" : "How well it should work as a reel, 0–100" }, String(rec.score))
+          : null,
         h("div", {
           class: "clip-body", title: "Show it in the transcript (selects its words)",
           onclick: () => this.showRec(rec),
@@ -1218,12 +1271,18 @@ export class Editor {
           rec.why ? h("div", { class: "rec-why" }, rec.why) : null),
         h("div", { class: "clip-actions" },
           h("button", { class: "icon", title: `Play “${rec.title}”`, onclick: () => this.playQueue(parts, i) }, "▶"),
-          made >= 0
-            ? h("button", { title: "Already a clip — go to it", onclick: () => this.selectReel(made) }, "✓ Clip")
-            : h("button", { class: "primary", title: "Make it a clip you can trim and export", onclick: () => this.addRecAsClip(rec) }, "+ Clip"))));
-    });
-    el.append(list);
-    this.highlightPlayingClip();
+          ...(hook ? [
+            opens
+              ? h("button", { title: `It opens ${reelName} — go to it`, onclick: () => this.clipsEl.scrollIntoView({ block: "nearest", behavior: "smooth" }) }, "✓ Opens it")
+              : h("button", { class: "primary", title: `Put it at the start of ${reelName}: it plays first, then the rest of the clip`, onclick: () => this.openClipWith(rec) }, "↥ Start"),
+            h("button", { class: "icon", title: "Make it a clip of its own", onclick: () => this.addRecAsClip(rec) }, "+"),
+          ] : [
+            made >= 0
+              ? h("button", { title: "Already a clip — go to it", onclick: () => this.selectReel(made) }, "✓ Clip")
+              : h("button", { class: "primary", title: "Make it a clip you can trim and export", onclick: () => this.addRecAsClip(rec) }, "+ Clip"),
+          ]))));
+    }
+    return list;
   }
 
   /**
@@ -1240,64 +1299,72 @@ export class Editor {
    * Null when the transcript isn't at a URL — a link to it would have to carry the
    * whole transcript, which is too much to ask an AI to copy.
    */
-  private aiLinkBase(nLines: number): string | null {
+  private aiLinkBase(nLines: number, kind: AskKind = "clip"): string | null {
     const o = this.init.loaded.origin;
     if (o.kind !== "url") return null;
-    const p: LinkParams = { title: this.title, words: o.url, ai: recLinkStub(nLines) };
+    const p: LinkParams = { title: this.title, words: o.url, [kind === "hook" ? "hk" : "ai"]: recLinkStub(nLines) };
     if (this.media?.kind === "url") p.media = this.media.url;
     if (this.full?.kind === "url") p.full = this.full.url;
     return buildLink(this.pageBase(), p);
   }
 
-  /** Recommended clips that arrived on the link, written there by an AI. Returns how many are shown. */
-  useAiLink(value: string): number {
-    return this.setRecs(readRecLink(value, this.aiLines()));
+  /** Recommended clips (or hooks) that arrived on the link, written there by an AI. Returns how many are shown. */
+  useAiLink(value: string, kind: AskKind = "clip"): number {
+    return this.setRecs(readRecLink(value, this.aiLines(), kind), null, kind);
   }
 
-  private openAskAi(): void {
+  private openAskAi(kind: AskKind = "clip"): void {
+    const hook = kind === "hook", many = hook ? "hooks" : "clips";
     const lines = this.aiLines();
-    const saved = loadJson<{ count: number; min: number; max: number; notes: string; as?: "link" | "json" }>(ASK_AI_KEY);
-    const linkBase = this.aiLinkBase(lines.length);
+    type Asked = { count: number; min: number; max: number; notes: string };
+    const all = loadJson<Partial<Asked> & { as?: "link" | "json"; hook?: Asked }>(ASK_AI_KEY);
+    const saved = hook ? all?.hook : all;
+    // what the hook is about belongs to this recording, not to the next one
+    const about = hook ? loadJson<{ theme: string; file: boolean }>(this.askHookKey) : null;
+    const d = hook ? { count: 8, min: 2, max: 10 } : { count: 12, min: 20, max: 90 };
+    const linkBase = this.aiLinkBase(lines.length, kind);
     // With the media on this computer, the link would open the transcript without it.
     const localMedia = this.media?.kind === "file";
-    const asLink = h("input", { type: "radio", name: "ask-ai-as", checked: !!linkBase && (saved?.as ?? (localMedia ? "json" : "link")) === "link" });
+    const asLink = h("input", { type: "radio", name: "ask-ai-as", checked: !!linkBase && (all?.as ?? (localMedia ? "json" : "link")) === "link" });
     const asJson = h("input", { type: "radio", name: "ask-ai-as", checked: !asLink.checked });
     const num = (v: number, min: number, max: number) => h("input", { type: "number", min, max, step: 1, value: v });
-    const count = num(saved?.count ?? 12, 1, 40), lo = num(saved?.min ?? 20, 5, 600), hi = num(saved?.max ?? 90, 10, 900);
+    const count = num(saved?.count ?? d.count, 1, 40);
+    const lo = num(saved?.min ?? d.min, hook ? 1 : 5, 600), hi = num(saved?.max ?? d.max, hook ? 2 : 10, 900);
     const notes = h("input", {
       type: "text", value: saved?.notes ?? "",
-      placeholder: "e.g. for our church's Instagram; skip anything that needs the Bible passage on screen",
+      placeholder: hook ? "e.g. for our church's Instagram; questions work best for us"
+        : "e.g. for our church's Instagram; skip anything that needs the Bible passage on screen",
     });
+    const theme = h("input", { type: "text", value: about?.theme ?? "", placeholder: "e.g. God's patience is not delay" });
+    const file = h("input", { type: "checkbox", checked: !!about?.file });
     let language = this.t.language;
     try { language = new Intl.DisplayNames(["en"], { type: "language" }).of(this.t.language) ?? language; } catch { /* keep the code */ }
 
     const prompt = () => {
-      const n = (el: HTMLInputElement, d: number) => (Number(el.value) > 0 ? Number(el.value) : d);
-      const o = {
-        count: Math.round(n(count, 12)), min: n(lo, 20), max: Math.max(n(hi, 90), n(lo, 20)), notes: notes.value.trim(),
-        // keep the choice made where there was one
-        as: linkBase ? (asLink.checked ? "link" as const : "json" as const) : saved?.as,
-      };
-      saveJson(ASK_AI_KEY, o);
-      return buildRecPrompt(lines, {
-        count: o.count, minSeconds: o.min, maxSeconds: o.max, language, guidance: o.notes,
-        ...(linkBase && asLink.checked ? { link: linkBase } : {}),
-      });
+      const n = (el: HTMLInputElement, dflt: number) => (Number(el.value) > 0 ? Number(el.value) : dflt);
+      const o: Asked = { count: Math.round(n(count, d.count)), min: n(lo, d.min), max: Math.max(n(hi, d.max), n(lo, d.min)), notes: notes.value.trim() };
+      // keep the choice made where there was one
+      const as = linkBase ? (asLink.checked ? "link" as const : "json" as const) : all?.as;
+      saveJson(ASK_AI_KEY, hook ? { ...all, as, hook: o } : { ...all, ...o, as });
+      if (hook) saveJson(this.askHookKey, { theme: theme.value.trim(), file: file.checked });
+      const base = { count: o.count, minSeconds: o.min, maxSeconds: o.max, language, guidance: o.notes, ...(linkBase && asLink.checked ? { link: linkBase } : {}) };
+      return hook ? buildHookPrompt(lines, { ...base, theme: theme.value, attached: file.checked }) : buildRecPrompt(lines, base);
     };
     const size = h("span", { class: "muted" });
     const sized = () => { size.textContent = `${lines.length} lines · ${prompt().length.toLocaleString("en")} characters`; };
     const step2 = h("p", { class: "muted" });
     const answerKind = () => {
       step2.textContent = linkBase && asLink.checked
-        ? "The AI answers with a link: click it, and this recording opens with the clips in place. If the link doesn't open, paste the AI's answer here instead."
+        ? `The AI answers with a link: click it, and this recording opens with the ${many} in place. If the link doesn't open, paste the AI's answer here instead.`
         : "Paste the AI's whole answer here.";
     };
-    for (const el of [count, lo, hi, notes]) el.addEventListener("input", sized);
-    for (const el of [asLink, asJson]) el.addEventListener("change", () => { sized(); answerKind(); });
+    for (const el of [count, lo, hi, notes, theme]) el.addEventListener("input", sized);
+    for (const el of [asLink, asJson, file]) el.addEventListener("change", () => { sized(); answerKind(); });
     sized();
     answerKind();
     const copied = h("span", { class: "ask-ai-ok", role: "status" });
     const stem = this.init.loaded.name.replace(/\.words\.json$|\.json$|\.txt$/i, "") || "transcript";
+    const next = () => (hook && file.checked ? "now paste it into your AI and attach your file to the same message." : "now paste it into your AI.");
 
     const answer = h("textarea", { rows: 7, spellcheck: false, placeholder: "The AI's whole answer: its JSON, or its link" });
     const error = h("p", { class: "ask-ai-err", role: "alert", hidden: true });
@@ -1305,29 +1372,36 @@ export class Editor {
       class: "primary",
       onclick: () => {
         try {
-          const n = this.setRecs(readRecAnswer(answer.value, lines));
-          if (!n) throw new Error("None of the clips in the answer fall inside this transcript.");
+          const n = this.setRecs(readRecAnswer(answer.value, lines, kind), null, kind);
+          if (!n) throw new Error(`None of the ${many} in the answer fall inside this transcript.`);
           dlg.close();
-          toast(`${n} recommended clip${n > 1 ? "s" : ""} — play them, then “+ Clip” the ones you want`);
-          this.recsEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
+          toast(hook ? `${n} hook${n > 1 ? "s" : ""} — play them, then “↥ Start” puts one at the start of your clip`
+            : `${n} recommended clip${n > 1 ? "s" : ""} — play them, then “+ Clip” the ones you want`);
+          this.recsEl.scrollIntoView({ block: hook ? "end" : "nearest", behavior: "smooth" });
         } catch (e) {
           error.textContent = (e as Error).message;
           error.hidden = false;
         }
       },
-    }, "Show the clips");
+    }, `Show the ${many}`);
 
-    const dlg = modal("Recommended clips from your AI", h("div", { class: "ask-ai" },
+    const dlg = modal(hook ? "Hooks from your AI" : "Recommended clips from your AI", h("div", { class: "ask-ai" },
+      hook ? h("p", {}, "A hook is a short line that opens a clip and stops people scrolling. Say what it should be about, or attach your slides ",
+        "to the chat, and the AI looks for the lines where the speaker says it best.") : null,
       h("p", {}, `${APP_NAME} doesn't talk to an AI itself. Copy the prompt and paste it into the one you use `,
-        "(ChatGPT, Claude, Gemini, DeepSeek…); its answer brings the clips back here."),
+        `(ChatGPT, Claude, Gemini, DeepSeek…); its answer brings the ${many} back here.`),
       h("h4", {}, "1 · The prompt"),
       h("div", { class: "ask-ai-row" },
-        h("label", { class: "inline" }, "Clips", count),
+        h("label", { class: "inline" }, hook ? "Hooks" : "Clips", count),
         h("label", { class: "inline" }, "Each", lo, "to", hi, "seconds")),
+      hook ? h("label", { class: "ask-ai-notes" }, "Theme — what the hook should be about (optional)", theme) : null,
+      hook ? h("div", { class: "ask-ai-row" },
+        h("label", { class: "inline", title: "The prompt then tells the AI to read the file first" }, file, "I'll attach a file to the chat: slides, a PDF, notes"),
+        h("span", { class: "muted" }, `Add it to the same message as the prompt — ${APP_NAME} never sees it.`)) : null,
       h("label", { class: "ask-ai-notes" }, "Notes for the AI (optional)", notes),
       linkBase ? h("div", { class: "ask-ai-row" },
         h("span", {}, "The AI answers with"),
-        h("label", { class: "inline", title: "One click in the chat opens this recording with the clips. They are in the link, so it can be sent on" },
+        h("label", { class: "inline", title: `One click in the chat opens this recording with the ${many}. They are in the link, so it can be sent on` },
           asLink, "a link to click"),
         h("label", { class: "inline", title: "Copy its answer and paste it below. Carries tags too, and is the safer choice for a long list" },
           asJson, "JSON to paste back"),
@@ -1335,11 +1409,11 @@ export class Editor {
       h("div", { class: "ask-ai-row" },
         h("button", {
           class: "primary",
-          onclick: () => void copyText(prompt(), "Prompt copied").then(() => { copied.textContent = "Copied — now paste it into your AI."; }),
+          onclick: () => void copyText(prompt(), "Prompt copied").then(() => { copied.textContent = `Copied — ${next()}`; }),
         }, "Copy the prompt"),
         h("button", {
           title: "For an AI that takes a long text better as an attached file",
-          onclick: () => download(prompt(), `${stem}.prompt.txt`, "text/plain"),
+          onclick: () => download(prompt(), `${stem}.${hook ? "hooks-prompt" : "prompt"}.txt`, "text/plain"),
         }, "Download as .txt"),
         size),
       copied,

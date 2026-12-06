@@ -78,6 +78,15 @@ steps:
       guidance: "Sunday sermon; the clips go on the church's Instagram and YouTube Shorts."
       # command: "claude -p"       # use a logged-in Claude Code instead of ANTHROPIC_API_KEY
 
+  # Hooks — short lines to open a reel with — for a theme, or from the sermon's slides:
+  # - id: hooks                    # outputs: hooks (<stem>.hooks.json; upload it like the clips)
+  #   action: hooks
+  #   needs: [transcribe]
+  #   with:
+  #     words: "${steps.transcribe.words}"
+  #     theme: "God's patience is not delay."
+  #     material: "slides.pdf"     # a PDF, an image, or text / Markdown
+
   - id: upload_clips               # next to the .words.json, so textcut lists them by itself
     action: upload
     needs: [recommend]

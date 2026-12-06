@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseTranscript } from "../src/core/transcript";
 import { placeRecs } from "../src/core/recs";
-import { buildRecPrompt, findRecLink, promptLines, readRecAnswer, readRecLink, recLinkStub } from "../src/core/recprompt";
+import { buildHookPrompt, buildRecPrompt, findRecLink, promptLines, readRecAnswer, readRecLink, recLinkStub } from "../src/core/recprompt";
 import { buildLink, readLink } from "../src/core/link";
 
 //   line 1: "Why hasn't he come?"      0.0 – 2.0   (sentence end)
@@ -168,5 +168,64 @@ describe("the AI answers with a link", () => {
     expect(theirs[0]!.text).toBe("Why hasn't he come");
     // without it, the missing "?" would have merged the first two lines
     expect(promptLines(fixed)).toHaveLength(2);
+  });
+});
+
+describe("asking for hooks", () => {
+  const ask = { count: 6, minSeconds: 2, maxSeconds: 10, language: "Romanian" };
+
+  it("asks for short lines to open a video with", () => {
+    const p = buildHookPrompt(lines, ask);
+    expect(p).toContain("the 6 best hooks, each between 2 and 10 seconds");
+    expect(p).toContain("a few words that name it, in Romanian");
+    expect(p).toContain('{"hooks": [{"title"');
+    expect(p).toContain("<transcript>\n1 [0:00] Why hasn't he come?");
+    // nothing to be about: no theme, no material
+    expect(p).not.toMatch(/theme|material/);
+  });
+
+  it("carries the theme, and says when a file comes with the message", () => {
+    const p = buildHookPrompt(lines, { ...ask, theme: "  God's patience is not delay ", guidance: "For Instagram." });
+    expect(p).toContain("The editor wants hooks on this theme:\nGod's patience is not delay\n");
+    expect(p).toContain("- It is on the theme: the line where the speaker says it most sharply");
+    expect(p).toContain("What the editor asked for:\nFor Instagram.\n");
+    expect(p).not.toContain("attached material");
+
+    const withFile = buildHookPrompt(lines, { ...ask, attached: true });
+    expect(withFile).toContain("The editor attached material to this message (slides, a PDF, notes). Read it first");
+    expect(withFile).toContain("never a sentence taken from the material");
+    expect(withFile).toContain("- It is on what the material is about");
+  });
+
+  it("reads the hooks back from JSON, whichever word the AI used for the list", () => {
+    const hooks = readRecAnswer('```json\n{"hooks": [{"title": "Why?", "score": 93, "why": "a question", "tags": ["question"], "parts": [{"from": 1, "to": 1}]}]}\n```', lines, "hook");
+    expect(hooks).toEqual([{ kind: "hook", title: "Why?", score: 93, why: "a question", tags: ["question"], ranges: [{ s: 0, e: 2 }] }]);
+    expect(readRecAnswer('{"clips": [{"parts": [{"from": 3, "to": 3}]}]}', lines, "hook")).toMatchObject([{ kind: "hook", title: "Hook 1" }]);
+    expect(() => readRecAnswer('{"result": []}', lines, "hook")).toThrow(/no "hooks" list/);
+    expect(() => readRecAnswer('{"hooks": [{"parts": [{"from": 50, "to": 60}]}]}', lines, "hook")).toThrow(/None of the hooks/);
+  });
+
+  it("can have them written onto the recording's link, after hk=", () => {
+    const base = buildLink("https://x.test/app/", { title: "2 Petru 3", words: "https://f.test/a.words.json", hk: recLinkStub(lines.length) });
+    expect(base.endsWith("&hk=3;")).toBe(true);
+    const p = buildHookPrompt(lines, { ...ask, theme: "patience", link: base });
+    expect(p).toContain(`\n${base}\n`);
+    expect(p).toContain("…hk=3;12-12~93~");
+    expect(p).toContain("[Open the hooks](the whole link)");
+    expect(p).not.toContain('{"hooks"');
+
+    // clicked: the app is opened with hk=
+    const opened = readLink(new URL(`${base}1-1~93~De_ce_n-a_venit?~O_întrebare;3-3~70~Răbdare`));
+    expect(opened.ai).toBeUndefined();
+    const hooks = readRecLink(opened.hk!, lines, "hook");
+    expect(hooks).toEqual([
+      { kind: "hook", title: "De ce n-a venit?", score: 93, why: "O întrebare", tags: [], ranges: [{ s: 0, e: 2 }] },
+      { kind: "hook", title: "Răbdare", score: 70, why: "", tags: [], ranges: [{ s: 5.4, e: 7.6 }] },
+    ]);
+    // pasted instead of clicked
+    const answer = `[Open the hooks](${base}2-2~80~Think)`;
+    expect(findRecLink(answer)).toBe("3;2-2~80~Think");
+    expect(readRecAnswer(answer, lines, "hook")).toMatchObject([{ kind: "hook", title: "Think", ranges: [{ s: 2.2, e: 3.4 }] }]);
+    expect(() => readRecLink("412;1-1~90~T", lines, "hook")).toThrow(/These hooks were made for another recording/);
   });
 });
