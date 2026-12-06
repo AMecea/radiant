@@ -12,6 +12,7 @@ import {
   encodeFixes, hasEdits, packEdits, rangeAt, removedRanges, spreadEdit, subtractRanges, unpackEdits, type CutParams, type Edits, type PackedEdits,
 } from "../core/edits";
 import { buildLink, packJson, packPreset, unpackPreset, type ExportPreset, type LinkParams } from "../core/link";
+import { linkHash, readShortAnswer, shortEndpoint, shortUrl, type ShortAnswer } from "../core/shortlink";
 import { parseRecs, placeRecs, recsFile, type PlacedRec, type Rec, type RecsFile } from "../core/recs";
 import {
   buildHookPrompt, buildRecPrompt, promptLines, readRecAnswer, readRecLink, recLinkStub, type AskKind, type PromptLine,
@@ -1938,21 +1939,49 @@ export class Editor {
 
   private async shareDialog(): Promise<void> {
     const { p, warnings } = await this.linkParams(false);
-    const link = buildLink(this.pageBase(), p);
+    const full = buildLink(this.pageBase(), p);
+    let link = full; // what Open and Copy use: the short one, once made
     const ta = h("textarea", { class: "mono", rows: 4, readOnly: true });
     ta.value = link;
+    const size = h("span", {}, `${link.length.toLocaleString()} characters`);
+    const shortBtn = h("button", {
+      title: `A short address for this link. The link itself is then kept on ${location.host} — nothing else of yours is sent.`,
+      onclick: async () => {
+        shortBtn.disabled = true;
+        const a = await this.shorten(full);
+        shortBtn.disabled = false;
+        if (!a.ok) { toast(a.error, a.missing ? "info" : "err", 6000); return; }
+        link = shortUrl(this.pageBase(), a.id);
+        ta.value = link;
+        size.textContent = `${link.length} characters instead of ${full.length.toLocaleString()} — the full link is kept on ${location.host}`;
+        await copyText(link, "Short link");
+      },
+    }, "Short link");
     const body = h("div", {},
       h("p", {}, "Opens this transcript", p.media ? " and media" : "", p.reels ? ` with ${p.reels.length} clip${p.reels.length > 1 ? "s" : ""}` : "",
         hasEdits(this.edits) ? `${p.reels ? " and" : " with"} your text edits` : "",
-        ". Everything is in the link — nothing is uploaded."),
+        ". Everything is in the link — nothing is uploaded, unless you ask for a short link."),
       ta,
-      h("p", { class: "muted" }, `${link.length.toLocaleString()} characters`,
+      h("p", { class: "muted" }, size,
         p.tx ? " (transcript embedded; long links may not survive some chat apps — host the .words.json for shorter links)" : ""),
       ...warnings.map((w) => h("p", { class: "notice" }, w)));
     modal("Share link", body, [
       h("button", { onclick: () => window.open(link, "_blank") }, "Open"),
+      shortBtn,
       h("button", { class: "primary", onclick: () => void copyText(link, "Link") }, "Copy link"),
     ]);
+  }
+
+  /** Ask the script next to the app (s/) to keep a link under a short id. */
+  private async shorten(link: string): Promise<ShortAnswer> {
+    try {
+      const r = await fetch(shortEndpoint(this.pageBase()), {
+        method: "POST", headers: { "Content-Type": "text/plain;charset=UTF-8" }, body: linkHash(link),
+      });
+      return readShortAnswer(r.status, await r.text());
+    } catch {
+      return { ok: false, missing: false, error: "Couldn't reach the server for a short link — the full link still works." };
+    }
   }
 
   // ======================================================== text edits

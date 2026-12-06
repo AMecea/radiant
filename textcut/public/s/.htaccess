@@ -1,0 +1,7 @@
+# Short links: s/k3v9x2a is answered by index.php (see its header).
+<IfModule mod_rewrite.c>
+RewriteEngine On
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^[a-z0-9]+$ index.php [L]
+</IfModule>

@@ -61,7 +61,8 @@ supplies. `examples/` holds sample plans. The `video-pipeline` skill
 - `src/core/` — pure logic, no DOM, covered by `tests/`: `transcript`, `ranges`, `edits`,
   `search`, `time`, `wav`, `ffjob` (ffmpeg job + shell command), `ops` (crop / resize /
   audio filter ops), `captions` (burned-in ASS captions), `formats` (clip export
-  formats), `radiant` (emits a radiant plan), `link` (shareable URL encoding), `recs`
+  formats), `radiant` (emits a radiant plan), `link` (shareable URL encoding), `shortlink`
+  (the app's side of short links), `recs`
   (recommended clips read from a `<stem>.clips.json`; textcut shows them, it does not
   pick them), `recprompt` (the prompt for a user's own AI, and reading its answer
   back), `fontfile` (reads a user's own .ttf / .otf for captions), `app` (the name the
@@ -69,6 +70,11 @@ supplies. `examples/` holds sample plans. The `video-pipeline` skill
 - `src/app/` — UI: `editor` (main `Editor` class), `timeline`, `open-view`,
   `export-dialog`, `export`, `ffmpeg-client` + `ffmpeg-worker` (ffmpeg.wasm), `sources`,
   `settings`, `userfont` (the user's caption font, kept in IndexedDB), `dom`.
+
+- `public/s/` — short links: `index.php` keeps a link's hash under a short id in
+  `s/data/`, with `.htaccess` files for the short address and to close `s/data/`. It
+  is the only server-side code; it has no tests here (try it with a PHP + Apache
+  container), and a static host simply doesn't have it.
 
 Keep new logic in `src/core/` so it stays testable without a browser.
 

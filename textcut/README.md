@@ -176,6 +176,33 @@ transcript** in the link, so the transcript needs no hosting: a 2-minute transcr
 about 3 KB of link, and an hour is roughly 50–100 KB. In the editor, **Share** and
 **🔗 Link** (the current selection) build the same kind of link, including your clips.
 
+### Short links
+
+A link with clips and hooks on it runs to thousands of characters. In **Share**,
+**Short link** swaps it for a short one: `https://<host>/s/k3v9x2a`. Opening it opens
+the same link as before.
+
+This is the one thing in the app that needs a server. Short links are kept by a small
+PHP script that ships with the build, in `s/`:
+
+- **What is sent:** the part of the link after `#`, to the host the app itself is on,
+  and only when you press *Short link*. Nothing else leaves the browser, and nothing
+  goes to a third party.
+- **What is kept:** that text, as one small file in `s/data/`, named after its content.
+  The same link always gets the same short link, and a short link never changes or
+  expires. Anybody who has the short link can open the link behind it, so it is as
+  private as the long link was.
+- **Where it works:** on a host that runs PHP (7.0 or later) and lets the script write
+  to `s/data/`. The `.htaccess` files in `s/` are for Apache and LiteSpeed: one gives
+  the short address, the other keeps `s/data/` from being read directly. Without the
+  first, `s/?k3v9x2a` still works. On a static host (GitHub Pages, a bucket) the
+  button says short links aren't available there, and the full link works as always.
+- **Limits**, set at the top of `public/s/index.php`: 100 KB a link, 5,000 links in
+  all, 120 new ones an hour. A short link only ever opens the app next to the script,
+  never another site.
+
+When you update the site, keep `s/data/`: the short links are in it.
+
 ### Preview and full-quality media
 
 A link can carry two versions of the recording: `media`, a light preview (e.g. 480p
@@ -303,6 +330,8 @@ them with the clips.
 - **Fetching the transcript** (`words=`) needs the host to send CORS headers. GitHub
   raw, gists, Dropbox (`dl.dropboxusercontent.com`) and S3/R2/GCS buckets with CORS
   enabled all work. If yours doesn't, embed the transcript instead (`tx=`).
+- **Short links** need PHP on the host the app is on (see *Short links*). Everything
+  else is static files.
 - **Exporting from a URL** also reads the media bytes (of `full` when it's given), so it needs CORS too. With HTTP
   Range support, ffmpeg reads only what it needs (see below). Without it, the whole
   file is downloaded first, and a native WAV cut is not possible. Local files have no
@@ -364,6 +393,8 @@ src/core/      pure logic, unit-tested: transcript parsing, pauses/ranges, searc
                edits.ts (text edits → time ranges), ops.ts (crop/resize/captions/
                audio filters), captions.ts (words → ASS captions), ffjob.ts (a cut →
                ffmpeg argv + shell script), radiant.ts (a cut → radiant plan)
+public/s/      short links: a PHP script and its .htaccess files, copied into dist/ as
+               they are (the one part that runs on a server, and optional)
 src/app/       UI: editor (player, transcript, selection, edits, clips), timeline
                canvas, start page / link builder, export dialog, export (WAV +
                ffmpeg.wasm), ffmpeg worker (lazy File/URL reads), sources
